@@ -16,7 +16,7 @@ final class Model {
   static final Set<String> TYPES =
       Set.of("startEvent", "endEvent", "userTask", "exclusiveGateway", "parallelGateway");
   static final Set<String> ROLES = Set.of("林晨", "周宁", "陈澈", "苏敏", "申请人");
-  static final Set<String> KINDS = Set.of("work", "approval", "job", "accept");
+  static final Set<String> KINDS = Set.of("work", "approval", "job", "accept", "script");
   static final Set<String> CONDITIONS = Set.of("${urgent}", "${production}", "${highRisk}");
 
   record Step(
@@ -26,6 +26,8 @@ final class Model {
       String kind,
       String owner,
       String input,
+      String scriptId,
+      String scriptVersion,
       String fallback) {}
 
   record Edge(String id, String from, String to, String test) {}
@@ -105,11 +107,17 @@ final class Model {
         for (var c : children(e))
           require(
               Set.of("incoming", "outgoing").contains(c.getLocalName()) && children(c).isEmpty(),
-              "不支持脚本、监听器或其他扩展行为");
+              "不支持内联脚本、监听器或其他扩展行为");
         String label = e.getAttribute("name").trim(),
             kind = e.getAttributeNS(OPS, "kind"),
             owner = e.getAttributeNS(OPS, "owner");
         require(!label.contains("${") && !label.contains("#{"), "名称不能包含表达式");
+        if (!type.equals("userTask") || !kind.equals("script"))
+          require(
+              !kind.equals("script")
+                  && !e.hasAttributeNS(OPS, "scriptId")
+                  && !e.hasAttributeNS(OPS, "scriptVersion"),
+              "脚本引用仅限脚本执行任务");
         if (type.equals("userTask")) {
           require(!label.isBlank() && label.length() <= 60, "请为任务 " + key + " 填写名称");
           require(KINDS.contains(kind) && ROLES.contains(owner), label + " 需设置任务类型和办理人");
@@ -123,6 +131,8 @@ final class Model {
                 kind,
                 owner,
                 e.getAttributeNS(OPS, "input"),
+                e.getAttributeNS(OPS, "scriptId"),
+                e.getAttributeNS(OPS, "scriptVersion"),
                 e.getAttribute("default")));
       }
     }
@@ -150,7 +160,9 @@ final class Model {
             "不支持属性 " + a.getNodeName());
       else
         require(
-            (ns.equals(OPS) && Set.of("kind", "owner", "input").contains(a.getLocalName()))
+            (ns.equals(OPS)
+                    && Set.of("kind", "owner", "input", "scriptId", "scriptVersion")
+                        .contains(a.getLocalName()))
                 || ns.equals("http://www.w3.org/2000/xmlns/")
                 || ns.contains("/biocolor/")
                 || ns.equals("http://www.omg.org/spec/BPMN/non-normative/color/1.0"),

@@ -20,6 +20,7 @@ import {
   AppstoreOutlined,
   BellOutlined,
   ClockCircleOutlined,
+  CodeOutlined,
   DashboardOutlined,
   MenuOutlined,
   PlusOutlined,
@@ -38,6 +39,7 @@ import {
 } from "./api";
 import { Queue, Catalog, Alerts, Assets, Sla, Reports } from "./Queue";
 import { Detail, Intake } from "./Ticket";
+import { Scripts } from "./Scripts";
 const Studio = lazy(() =>
   import("./Studio").then((m) => ({ default: m.Studio })),
 );
@@ -50,6 +52,7 @@ const menus = [
   { key: "assets", label: "配置项", icon: <CloudServerOutlined /> },
   { key: "reports", label: "运营分析", icon: <ApartmentOutlined /> },
   { key: "studio", label: "流程设计", icon: <DeploymentUnitOutlined /> },
+  { key: "scripts", label: "脚本管理", icon: <CodeOutlined /> },
   { key: "sla", label: "SLA 策略", icon: <ClockCircleOutlined /> },
 ];
 function Shell() {
@@ -82,7 +85,7 @@ function Shell() {
     const onRoute = () => {
       if (
         document.querySelector('[data-unsaved="yes"]') &&
-        !confirm("流程草稿有未保存的修改，确定离开？")
+        !confirm("草稿有未保存的修改，确定离开？")
       ) {
         history.replaceState(null, "", "#" + last);
         return;
@@ -247,6 +250,8 @@ function Shell() {
                         assets: "查看模拟资源、运行环境及关联工单",
                         catalog: "根据当前受理版本发起内部工单",
                         reports: "按工单实时汇总，点击分类查看明细",
+                        scripts:
+                          "维护 Shell 和 Python 3 脚本，供流程节点按版本调用",
                         sla: "按自然时间计时，修改只影响新工单",
                       } as Record<string, string>
                     )[key]
@@ -276,6 +281,8 @@ function Shell() {
               <Alerts />
             ) : key === "assets" ? (
               <Assets />
+            ) : key === "scripts" ? (
+              <Scripts />
             ) : key === "sla" ? (
               <Sla />
             ) : key === "reports" ? (

@@ -110,6 +110,117 @@ class DeskTest {
     assertFalse(ticket(id).path("events").toString().contains("已交付"));
   }
 
+  String inspection() {
+    var b = input("inspect_host");
+    b.putObject("values").put("mount", "/data/$1");
+    return send("create", b);
+  }
+
+  void runScript(String id, String result, int attempt) {
+    var task = task(id);
+    send(
+        "act",
+        obj()
+            .put("id", id)
+            .put("task", str(task, "id"))
+            .put("actor", str(task, "owner"))
+            .put("action", "runScript")
+            .put("attempt", attempt)
+            .put("result", result)
+            .put("note", "script test"));
+  }
+
+  @Test
+  void scriptsStayPinnedAcrossRestartAndArchive() throws Exception {
+    String id = inspection();
+    var draft = (ObjectNode) find(desk.state().path("scripts"), "id", "check_mount").path("draft");
+    draft.put("output", "v2 only");
+    var b = obj().put("id", "check_mount");
+    b.set("draft", draft);
+    send("script-publish", b);
+    send("script-archive", obj().put("id", "check_mount").put("archived", true));
+    assertThrows(Conflict.class, () -> send("script-save", b));
+    var service = find(desk.state().path("services"), "key", "inspect_host");
+    assertThrows(
+        IllegalArgumentException.class, () -> validate(desk.state(), service.path("draft")));
+    assertEquals("1", str(task(id), "scriptVersion"));
+    runScript(id, "unknown", 1);
+    assertThrows(Conflict.class, () -> runScript(id, "pass", 2));
+    assertThrows(Conflict.class, () -> act(id, "stop", 1));
+    desk.close();
+    desk = new Desk(db);
+    act(id, "confirmFail", 1);
+    assertThrows(Conflict.class, () -> runScript(id, "pass", 1));
+    runScript(id, "pass", 2);
+    assertEquals("report_capacity", str(task(id), "scriptId"));
+    runScript(id, "pass", 1);
+    assertEquals("accept", str(task(id), "kind"));
+    act(id, "approve", 1);
+    var runs = ticket(id).path("scriptRuns");
+    assertEquals(3, runs.size());
+    assertEquals("林晨", str(runs.get(0), "resolvedBy"));
+    assertEquals(1, runs.get(0).path("exitCode").asInt());
+    assertEquals("Shell", str(runs.get(1), "language"));
+    assertTrue(str(runs.get(1), "stdout").contains("db-order-01  /data/$1"));
+    assertEquals("Python 3", str(runs.get(2), "language"));
+    assertEquals("已交付", str(ticket(id), "status"));
+    assertEquals("check_mount", str(task(inspection()), "scriptId"));
+  }
+
+  @Test
+  void rejectInvalidScriptDefinitionsAndMappings() {
+    var s = desk.state();
+    var d = (ObjectNode) find(s.path("services"), "key", "inspect_host").path("draft");
+    var xml = str(d, "xml");
+    for (String invalid :
+        java.util.List.of(
+            xml.replace("scriptVersion=\"1\"", "scriptVersion=\"9\""),
+            xml.replace("ops:scriptId=\"check_mount\"", ""),
+            xml.replace("ops:input=\"mount\"", ""),
+            xml.replace("ops:kind=\"script\"", "ops:kind=\"work\""),
+            xml.replace("userTask", "scriptTask"))) {
+      assertNotEquals(xml, invalid);
+      assertThrows(
+          IllegalArgumentException.class, () -> validate(s, d.deepCopy().put("xml", invalid)));
+    }
+    var b = obj();
+    var draft =
+        b.putObject("draft")
+            .put("name", "脚本")
+            .put("source", "")
+            .put("language", "Ruby")
+            .put("needsInput", false);
+    assertThrows(IllegalArgumentException.class, () -> send("script-save", b));
+    draft.put("language", "Python 3");
+    String id = send("script-save", b);
+    b.put("id", id);
+    assertThrows(IllegalArgumentException.class, () -> send("script-publish", b));
+    draft.put("source", "  print(42)\n");
+    send("script-publish", b);
+    var v = find(desk.state().path("scripts"), "id", id).path("versions").get(0);
+    assertEquals("  print(42)\n", v.path("source").textValue());
+    assertThrows(
+        IllegalArgumentException.class,
+        () ->
+            validate(
+                desk.state(),
+                d.deepCopy()
+                    .put(
+                        "xml",
+                        xml.replace("scriptId=\"check_mount\"", "scriptId=\"" + id + "\""))));
+  }
+
+  @Test
+  void scriptFailureLimitAndStop() {
+    var id = inspection();
+    assertThrows(IllegalArgumentException.class, () -> act(id, "complete", 1));
+    for (int i = 1; i <= 5; i++) runScript(id, "fail", i);
+    assertThrows(Conflict.class, () -> runScript(id, "pass", 6));
+    act(id, "stop", 5);
+    assertEquals(5, ticket(id).path("scriptRuns").size());
+    assertEquals("未交付", str(ticket(id), "status"));
+  }
+
   ObjectNode input(String key) {
     return obj()
         .put("key", key)

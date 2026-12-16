@@ -176,6 +176,11 @@ function Action({ t, task }: { t: Ticket; task: Task }) {
   const [note, setNote] = useState(""),
     [to, setTo] = useState<string>();
   const record = t.checks[task.node];
+  const [result, setResult] = useState("pass");
+  const pinned = state.scripts.find((s) => s.id === task.scriptId)?.versions[
+    Number(task.scriptVersion) - 1
+  ];
+  const nextAttempt = (record?.attempt || 0) + 1;
   const mine = actor === task.owner;
   function action(name: string) {
     if (
@@ -191,11 +196,13 @@ function Action({ t, task }: { t: Ticket; task: Task }) {
         to,
         id: t.id,
         task: task.id,
-        attempt: record?.attempt || 1,
+        attempt: name === "runScript" ? nextAttempt : record?.attempt || 1,
+        result: name === "runScript" ? result : undefined,
       },
       () => {
         setNote("");
         setTo(undefined);
+        setResult("pass");
       },
     );
   }
@@ -218,15 +225,27 @@ function Action({ t, task }: { t: Ticket; task: Task }) {
           ];
   if (["attention", "fail"].includes(record?.stage))
     jobs.push(["stop", "终止交付"]);
+  const scriptActions =
+    record?.stage === "unknown"
+      ? [
+          ["confirmPass", "核对成功"],
+          ["confirmFail", "核对失败"],
+        ]
+      : nextAttempt <= 5
+        ? [["runScript", record ? "重试脚本" : "模拟执行"]]
+        : [];
+  if (record?.stage === "fail") scriptActions.push(["stop", "终止交付"]);
   const actions =
-    task.kind === "job"
-      ? jobs
-      : task.kind === "work"
-        ? [["complete", "完成处理"]]
-        : [
-            ["approve", task.kind === "accept" ? "验收通过" : "审批通过"],
-            ["reject", "拒绝并结束"],
-          ];
+    task.kind === "script"
+      ? scriptActions
+      : task.kind === "job"
+        ? jobs
+        : task.kind === "work"
+          ? [["complete", "完成处理"]]
+          : [
+              ["approve", task.kind === "accept" ? "验收通过" : "审批通过"],
+              ["reject", "拒绝并结束"],
+            ];
   return (
     <Card
       className="task"
@@ -245,6 +264,48 @@ function Action({ t, task }: { t: Ticket; task: Task }) {
           </Button>
         )}
       </div>
+      {task.kind === "script" && pinned && (
+        <>
+          <Alert
+            type={record ? "warning" : "info"}
+            title={
+              pinned.name + " · " + pinned.language + " · v" + pinned.version
+            }
+            description={
+              <>
+                <div>
+                  TARGET = {t.asset}
+                  {pinned.needsInput &&
+                    " · INPUT (" + task.input + ") = " + t.values[task.input]}
+                </div>
+                {record?.stage === "unknown"
+                  ? "结果未知，请核对原尝试后确认。"
+                  : (record ? "执行失败。" : "") + "仅模拟执行，不访问主机。"}
+                <details>
+                  <summary>查看固定版本源码</summary>
+                  <pre className="run-output">{pinned.source}</pre>
+                </details>
+              </>
+            }
+          />
+          {mine && nextAttempt <= 5 && record?.stage !== "unknown" && (
+            <div className="row">
+              模拟结果 · 第 {nextAttempt} 次
+              <Select
+                aria-label="模拟结果"
+                value={result}
+                onChange={setResult}
+                disabled={busy}
+                options={[
+                  { value: "pass", label: "执行成功" },
+                  { value: "fail", label: "执行失败" },
+                  { value: "unknown", label: "结果未知" },
+                ]}
+              />
+            </div>
+          )}
+        </>
+      )}
       {task.kind === "job" && (
         <Alert
           type={record && record.stage !== "retry" ? "warning" : "info"}
@@ -282,7 +343,7 @@ function Action({ t, task }: { t: Ticket; task: Task }) {
               {label}
             </Button>
           ))}
-        {mine && jobs.length === 1 && jobs[0][0] === "stop" && (
+        {mine && actions.length === 1 && actions[0][0] === "stop" && (
           <Tag color="red">已达重试上限，请核实后终止交付</Tag>
         )}
         {mine && t.claimed?.[task.node] !== actor && (
@@ -349,13 +410,70 @@ export function Detail({ t }: { t: Ticket }) {
           title={t.status + " · " + date(t.closed)}
         />
       )}
-      {Object.keys(t.checks).length > 0 && (
+      {t.scriptRuns?.length && (
+        <Card
+          size="small"
+          title="脚本执行记录 · 模拟"
+          style={{ marginTop: 12 }}
+        >
+          {t.scriptRuns
+            .slice()
+            .reverse()
+            .map((run, i) => (
+              <details key={run.runId} open={i === 0}>
+                <summary>
+                  <Tag
+                    color={
+                      { pass: "success", fail: "error", unknown: "warning" }[
+                        run.result
+                      ]
+                    }
+                  >
+                    {
+                      { pass: "成功", fail: "失败", unknown: "未知" }[
+                        run.result
+                      ]
+                    }
+                  </Tag>
+                  {run.label} · 第 {run.attempt} 次 · {date(run.at)}
+                </summary>
+                <p>
+                  {run.name} · {run.language} · v{run.version} · {run.actor} ·{" "}
+                  {run.note}
+                </p>
+                <p>
+                  TARGET = {run.target}
+                  {run.field && " · INPUT (" + run.field + ") = " + run.input}
+                </p>
+                {run.resolvedBy && (
+                  <p>
+                    原结果未知 · {run.resolvedBy} 于 {date(run.resolvedAt)} 核对
+                    · {run.resolution}
+                  </p>
+                )}
+                {run.exitCode !== undefined && (
+                  <pre className="run-output">
+                    {"exit " +
+                      run.exitCode +
+                      " · " +
+                      (run.exitCode === 0 ? "stdout" : "stderr") +
+                      "\n" +
+                      (run.stdout || run.stderr || "（无输出）")}
+                  </pre>
+                )}
+              </details>
+            ))}
+        </Card>
+      )}
+      {Object.values(t.checks).some((job) => !job.script) && (
         <Card size="small" title="复检结果" style={{ marginTop: 12 }}>
-          {Object.entries(t.checks).map(([node, job]) => (
-            <p key={node}>
-              {node} · 尝试 #{job.attempt} · {job.summary}
-            </p>
-          ))}
+          {Object.entries(t.checks)
+            .filter(([, job]) => !job.script)
+            .map(([node, job]) => (
+              <p key={node}>
+                {node} · 尝试 #{job.attempt} · {job.summary}
+              </p>
+            ))}
         </Card>
       )}
       {t.tasks.map((task) => (

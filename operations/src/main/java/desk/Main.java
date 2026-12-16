@@ -66,7 +66,7 @@ public final class Main {
         Model.require(body instanceof ObjectNode, "需要 JSON 对象");
         var command = path.substring("/api/v1/".length());
         if (command.equals("validate")) {
-          Desk.validate(body.path("draft"));
+          Desk.validate(desk.read(), body.path("draft"));
           result.put("data", "ok");
         } else result.put("data", desk.write(command, (ObjectNode) body));
       } else {

@@ -276,6 +276,10 @@ button {
 .path {
   height: 315px;
 }
+.djs-container .script-step .djs-visual > rect {
+  stroke: #07858c !important;
+  fill: #e6fffb !important;
+}
 .djs-container .past .djs-visual > rect {
   stroke: #0e9979 !important;
   fill: #defbf1 !important;
@@ -425,4 +429,23 @@ footer {
   header .ant-tag {
     display: none;
   }
+}
+
+.fieldeditor .codebox,
+.run-output {
+  font:
+    13px/1.7 ui-monospace,
+    Consolas,
+    monospace;
+  padding: 14px;
+  border-radius: 6px;
+  background: #142338;
+  color: #d5e8ff;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.catalog h2,
+.props label {
+  overflow-wrap: anywhere;
+  min-width: 0;
 }

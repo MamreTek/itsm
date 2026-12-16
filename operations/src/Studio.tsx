@@ -24,6 +24,7 @@ import Modeler from "bpmn-js/lib/Modeler";
 import Viewer from "bpmn-js/lib/NavigatedViewer";
 import type Modeling from "bpmn-js/lib/features/modeling/Modeling";
 import type { Element as Shape } from "bpmn-js/lib/model/Types";
+import type ElementRegistry from "diagram-js/lib/core/ElementRegistry";
 import type Canvas from "diagram-js/lib/core/Canvas";
 import type CommandStack from "diagram-js/lib/command/CommandStack";
 import "bpmn-js/dist/assets/diagram-js.css";
@@ -119,11 +120,13 @@ const moddleExtensions = {
       {
         name: "TaskInfo",
         extends: ["bpmn:UserTask"],
-        properties: ["kind", "owner", "input"].map((name) => ({
-          name,
-          isAttr: true,
-          type: "String",
-        })),
+        properties: ["kind", "owner", "input", "scriptId", "scriptVersion"].map(
+          (name) => ({
+            name,
+            isAttr: true,
+            type: "String",
+          }),
+        ),
       },
     ],
   },
@@ -167,6 +170,10 @@ export function Path({ ticket, xml }: { ticket: Ticket; xml: string }) {
 function Properties({ m, el, draft }: { m: Modeler; el: Shape; draft: Draft }) {
   const { state } = useDesk();
   const bo = el.businessObject;
+  const script = state.scripts.find((s) => s.id === bo.scriptId);
+  const pinned = script?.versions.find(
+    (v) => String(v.version) === bo.scriptVersion,
+  );
   const modeling = m.get<Modeling>("modeling");
   function update(values: Record<string, unknown>) {
     modeling.updateProperties(el, values);
@@ -201,7 +208,17 @@ function Properties({ m, el, draft }: { m: Modeler; el: Shape; draft: Draft }) {
                 label,
               }))}
               value={bo.kind}
-              onChange={(kind) => update({ kind })}
+              onChange={(kind) =>
+                update({
+                  kind,
+                  ...(!bo.name || bo.name === labels[bo.kind]
+                    ? { name: labels[kind] }
+                    : {}),
+                  input: undefined,
+                  scriptId: undefined,
+                  scriptVersion: undefined,
+                })
+              }
             />
           </label>
           <label>
@@ -213,9 +230,82 @@ function Properties({ m, el, draft }: { m: Modeler; el: Shape; draft: Draft }) {
               onChange={(owner) => update({ owner })}
             />
           </label>
-          {bo.kind === "job" && (
+          {bo.kind === "script" && (
+            <>
+              <label>
+                已发布脚本
+                <Select
+                  aria-label="已发布脚本"
+                  placeholder="请选择脚本"
+                  showSearch={{ optionFilterProp: "label" }}
+                  value={bo.scriptId || undefined}
+                  options={state.scripts
+                    .filter(
+                      (s) => s.versions.length && (!s.archived || s === script),
+                    )
+                    .map((s) => {
+                      const last = s.versions.at(-1)!;
+                      return {
+                        value: s.id,
+                        label: last.name + " · " + last.language,
+                        disabled: s.archived,
+                      };
+                    })}
+                  onChange={(scriptId) =>
+                    update({
+                      scriptId,
+                      ...(bo.name === labels.script
+                        ? {
+                            name: state.scripts
+                              .find((s) => s.id === scriptId)!
+                              .versions.at(-1)!.name,
+                          }
+                        : {}),
+                      scriptVersion: String(
+                        state.scripts.find((s) => s.id === scriptId)!.versions
+                          .length,
+                      ),
+                      input: undefined,
+                    })
+                  }
+                />
+              </label>
+              <label>
+                固定版本
+                <Select
+                  aria-label="固定版本"
+                  placeholder="请选择版本"
+                  value={bo.scriptVersion || undefined}
+                  disabled={!script || script.archived}
+                  options={script?.versions
+                    .map((v) => ({
+                      value: String(v.version),
+                      label:
+                        "v" + v.version + " · " + v.language + " · " + v.name,
+                    }))
+                    .reverse()}
+                  onChange={(scriptVersion) =>
+                    update({ scriptVersion, input: undefined })
+                  }
+                />
+              </label>
+              {script?.archived ? (
+                <small>脚本已归档，请更换脚本</small>
+              ) : !pinned ? (
+                <small>请先在脚本管理中发布并选择有效版本</small>
+              ) : (
+                <small>
+                  {pinned.name} · {pinned.language}
+                  <br />
+                  模拟执行，TARGET 取工单配置项
+                </small>
+              )}
+            </>
+          )}
+          {(bo.kind === "job" ||
+            (bo.kind === "script" && pinned?.needsInput)) && (
             <label>
-              复检输入
+              {bo.kind === "job" ? "复检输入" : "INPUT · 必填字段"}
               <Select
                 placeholder="选择必填字段"
                 value={bo.input || undefined}
@@ -318,12 +408,22 @@ function Editor({ service }: { service: Service }) {
         setReady(true);
         const canvas = m.get<Canvas>("canvas");
         if (host.current?.offsetWidth) fit(canvas, 102);
+        const registry = m.get<ElementRegistry>("elementRegistry");
+        function highlightScripts() {
+          for (const el of registry.filter((e) => e.type === "bpmn:UserTask")) {
+            if (el.businessObject.kind === "script")
+              canvas.addMarker(el.id, "script-step");
+            else canvas.removeMarker(el.id, "script-step");
+          }
+        }
+        highlightScripts();
         m.on(
           "selection.changed",
           ({ newSelection }: { newSelection: Shape[] }) =>
             select(newSelection[0]),
         );
         m.on("commandStack.changed", () => {
+          highlightScripts();
           mark(true);
           refresh((x) => x + 1);
         });
@@ -567,6 +667,7 @@ function Editor({ service }: { service: Service }) {
             适应画布
           </Button>
           <div className="grow" />
+          <Tag color="cyan">脚本执行节点</Tag>
           <Tag color="green">Activiti · BPMN 2.0</Tag>
         </div>
         {problem && <Alert title={problem} type="warning" />}
@@ -579,7 +680,7 @@ function Editor({ service }: { service: Service }) {
             ) : (
               <>
                 <p>
-                  选中任务可设置类型、办理人和复检输入。拖动节点调整位置，拖出箭头建立连线。
+                  选中任务可设置类型、办理人、脚本版本与输入。拖动节点调整位置，拖出箭头建立连线。
                 </p>
                 <p>
                   从左侧拖入用户任务、排他网关或并行网关，再选中连线配置条件。

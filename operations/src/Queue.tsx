@@ -109,7 +109,7 @@ export function Queue({ initial }: { initial: string }) {
     },
     {
       id: "blocked",
-      label: "复检异常",
+      label: "执行异常",
       rows: tickets.filter((t) => ["待处置", "待核实"].includes(t.status)),
     },
     {

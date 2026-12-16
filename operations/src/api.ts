@@ -24,7 +24,51 @@ export type Service = {
   draft: Draft;
   versions: Version[];
 };
+export type ScriptDraft = {
+  name: string;
+  language: "Shell" | "Python 3";
+  description: string;
+  source: string;
+  output: string;
+  needsInput: boolean;
+};
+export type ScriptVersion = ScriptDraft & {
+  version: number;
+  published: string;
+};
+export type ScriptItem = {
+  id: string;
+  archived: boolean;
+  draft: ScriptDraft;
+  updated: string;
+  versions: ScriptVersion[];
+};
+export type ScriptRun = {
+  runId: string;
+  node: string;
+  label: string;
+  attempt: number;
+  actor: string;
+  at: string;
+  note: string;
+  scriptId: string;
+  version: number;
+  name: string;
+  language: string;
+  target: string;
+  field: string;
+  input: string;
+  result: "pass" | "fail" | "unknown";
+  exitCode?: number;
+  stdout?: string;
+  stderr?: string;
+  resolvedBy?: string;
+  resolvedAt?: string;
+  resolution?: string;
+};
 export type Task = {
+  scriptId: string;
+  scriptVersion: string;
   id: string;
   node: string;
   name: string;
@@ -57,7 +101,11 @@ export type Ticket = {
   values: Record<string, string>;
   events: { at: string; actor: string; node: string; note: string }[];
   claimed?: Record<string, string>;
-  checks: Record<string, { stage: string; attempt: number; summary: string }>;
+  scriptRuns?: ScriptRun[];
+  checks: Record<
+    string,
+    { script?: boolean; stage: string; attempt: number; summary: string }
+  >;
 };
 export type Alarm = {
   id: string;
@@ -72,6 +120,7 @@ export type State = {
   assets: string[];
   tickets: Ticket[];
   services: Service[];
+  scripts: ScriptItem[];
   alerts: Alarm[];
   sla: Record<string, { response: number; resolve: number }>;
 };
@@ -81,6 +130,7 @@ export const labels: Record<string, string> = {
   work: "人工处理",
   approval: "审批",
   job: "模拟复检",
+  script: "脚本执行",
   accept: "业务验收",
 };
 export const options = (values: string[]) =>

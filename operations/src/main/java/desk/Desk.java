@@ -86,6 +86,38 @@ final class Desk implements AutoCloseable {
       }
     }
     seed();
+    // Existing demo stores gain the library and sample without modifying any deployed versions.
+    var snapshot = read();
+    if (!snapshot.has("scripts")) {
+      engine
+          .getManagementService()
+          .executeCommand(
+              ctx -> {
+                try {
+                  var c = ctx.getDbSqlSession().getSqlSession().getConnection();
+                  var s = read(c);
+                  Scripts.initialize(s);
+                  var sample =
+                      Templates.template(
+                          "inspect_host",
+                          "主机容量巡检",
+                          "请求",
+                          "依次模拟执行 Shell 和 Python 3 脚本，最后由申请人确认巡检结果。",
+                          "mount",
+                          "挂载路径");
+                  String key = "inspect_host";
+                  if (s.path("services").findValuesAsText("key").contains(key))
+                    key = "inspect_" + UUID.randomUUID().toString().replace("-", "");
+                  var body = obj().put("key", key);
+                  body.set("draft", sample);
+                  service(s, body, "publish");
+                  store(c, s.put("revision", s.path("revision").asInt() + 1));
+                  return null;
+                } catch (Exception e) {
+                  throw new IllegalStateException(e);
+                }
+              });
+    }
   }
 
   Connection connect() throws SQLException {
@@ -167,6 +199,8 @@ final class Desk implements AutoCloseable {
                 String result =
                     switch (action) {
                       case "save", "publish", "bind" -> service(s, body, action);
+                      case "script-save", "script-publish", "script-archive" ->
+                          Scripts.command(s, body, action);
                       case "create" -> create(s, body, Instant.now());
                       case "act" -> act(s, body);
                       case "sla" -> {
@@ -213,7 +247,7 @@ final class Desk implements AutoCloseable {
     return (ObjectNode) service.path("versions").get(number - 1);
   }
 
-  static Model validate(JsonNode d) {
+  static Model validate(JsonNode s, JsonNode d) {
     text(d, "name", 45);
     text(d, "description", 200);
     require(types.contains(str(d, "type")), "请选择工单类型");
@@ -240,7 +274,8 @@ final class Desk implements AutoCloseable {
     }
     var model = new Model(text(d, "xml", 300000));
     for (var n : model.steps.values())
-      if (n.kind().equals("job"))
+      if (n.kind().equals("script")) Scripts.validate(s, d.path("fields"), n);
+      else if (n.kind().equals("job"))
         require(
             keys.contains(n.input())
                 && find(d.path("fields"), "key", n.input()).path("required").asBoolean(),
@@ -288,7 +323,7 @@ final class Desk implements AutoCloseable {
     }
     item.set("draft", draft);
     if (action.equals("publish")) {
-      var model = validate(draft);
+      var model = validate(s, draft);
       var deployment =
           repo.createDeployment()
               .name(key)
@@ -449,7 +484,9 @@ final class Desk implements AutoCloseable {
               .put("name", n.label())
               .put("owner", task.getAssignee() != null ? task.getAssignee() : owner(t, n))
               .put("kind", n.kind())
-              .put("input", n.input());
+              .put("input", n.input())
+              .put("scriptId", n.scriptId())
+              .put("scriptVersion", n.scriptVersion());
         }
       if (list.isEmpty() && !t.has("closed"))
         throw new IllegalStateException("Instance has no pending task: " + str(t, "id"));
@@ -501,9 +538,9 @@ final class Desk implements AutoCloseable {
       event(t, actor, prefix + "接单 · " + note, node, now);
       return id;
     }
-    if (action.equals("stop") && n.kind().equals("job")) {
+    if (action.equals("stop") && Set.of("job", "script").contains(n.kind())) {
       var stage = str(t.path("checks").path(node), "stage");
-      check(stage.equals("fail") || stage.equals("attention"), "仅已核实的复检失败和异常可终止");
+      check(stage.equals("fail") || stage.equals("attention"), "仅已核实的失败和异常可终止");
       runtime.deleteProcessInstance(instance, "undelivered");
       t.put("status", "未交付").put("closed", now.toString());
       event(t, actor, prefix + "终止交付 · " + note, node, now);
@@ -516,7 +553,11 @@ final class Desk implements AutoCloseable {
       event(t, actor, prefix + "拒绝 · " + note, node, now);
       return id;
     }
-    if (n.kind().equals("job")) {
+    if (n.kind().equals("script")) {
+      boolean passed = Scripts.run(s, t, b, n, actor, task.getId(), note, now);
+      refreshStatus(t);
+      if (!passed) return id;
+    } else if (n.kind().equals("job")) {
       var job = t.withObject("/checks").withObject("/" + node);
       int attempt = job.path("attempt").asInt(1);
       check(b.path("attempt").asInt() == attempt, "作业尝试已变更");
@@ -561,17 +602,8 @@ final class Desk implements AutoCloseable {
               + note,
           node,
           now);
-      if (!result.equals("pass")) {
-        t.put(
-            "status",
-            switch (result) {
-              case "unknown" -> "待核实";
-              case "retry" -> "复检中";
-              default -> "待处置";
-            });
-        return id;
-      }
-      t.put("status", "处理中");
+      refreshStatus(t);
+      if (!result.equals("pass")) return id;
     } else {
       require(action.equals(decision ? "approve" : "complete"), "当前任务不可执行该动作");
       event(t, actor, prefix + (decision ? "通过" : "完成") + " · " + note, node, now);
@@ -581,6 +613,17 @@ final class Desk implements AutoCloseable {
     // committed engine history when projecting the next snapshot.
     t.put("lastCompletion", now.toString());
     return id;
+  }
+
+  static void refreshStatus(ObjectNode t) {
+    var stages = t.path("checks").findValuesAsText("stage");
+    t.put(
+        "status",
+        stages.contains("unknown")
+            ? "待核实"
+            : stages.contains("fail") || stages.contains("attention")
+                ? "待处置"
+                : stages.contains("retry") ? "复检中" : "处理中");
   }
 
   private void seed() throws Exception {

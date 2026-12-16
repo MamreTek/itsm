@@ -54,6 +54,8 @@ final class Templates {
                 + "\" ops:input=\""
                 + p.input
                 + "\"");
+      if (p.kind.equals("script"))
+        xml.append(" ops:scriptId=\"" + p.id + "\" ops:scriptVersion=\"1\"");
       if (p.type.equals("exclusiveGateway")) xml.append(" default=\"route_normal\"");
       xml.append("/>");
       di.append(
@@ -121,7 +123,13 @@ final class Templates {
       String code, String name, String type, String desc, String field, String label) {
     var t = new Templates();
     t.add("start", "startEvent", 54, 170);
-    if (code.equals("release")) {
+    if (code.equals("inspect_host")) {
+      t.task("check_mount", "检查挂载点", 190, 170, "林晨", "script", field);
+      t.task("report_capacity", "生成巡检摘要", 380, 170, "林晨", "script", field);
+      t.task("accept", "确认巡检结果", 570, 170, "申请人", "accept", "");
+      t.add("finish", "endEvent", 720, 170);
+      t.chain("start", "check_mount", "report_capacity", "accept", "finish");
+    } else if (code.equals("release")) {
       t.add("fork", "parallelGateway", 145, 170);
       t.task("ops", "回退方案核对", 285, 100, "林晨", "work", "");
       t.task("qa", "测试验证", 285, 240, "陈澈", "work", "");
