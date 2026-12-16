@@ -321,7 +321,7 @@ createRoot(document.getElementById("root")!).render(
       },
     }}
   >
-    <App message={{ top: 65 }}>
+    <App message={{ top: 12, maxCount: 1, duration: 2 }}>
       <Shell />
     </App>
   </ConfigProvider>,

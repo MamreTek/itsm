@@ -26,6 +26,7 @@ test("on-call queue and disk check through acceptance", async ({
   await page.getByText("复检合格", { exact: true }).click();
   await page.getByText("流程进度").click();
   await expect(page.locator(".path .current")).toHaveCount(1);
+  await expect(page.locator(".ant-message-notice")).toHaveCount(0);
   await page.screenshot({ path: info.outputPath("ticket.png") });
   await note.fill("业务可用");
   await page.getByText("切换到陈澈视角").click();
